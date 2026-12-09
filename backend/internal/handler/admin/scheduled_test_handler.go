@@ -20,34 +20,34 @@ func NewScheduledTestHandler(scheduledTestSvc *service.ScheduledTestService) *Sc
 }
 
 type createScheduledTestPlanRequest struct {
-	AccountID                int64      `json:"account_id"`
-	AccountIDs               []int64    `json:"account_ids"`
-	AccountPauseFailures     int        `json:"account_pause_failures"`
-	AccountAutoResume        bool       `json:"account_auto_resume"`
-	RunOnce                  bool       `json:"run_once"`
-	ModelID                  string     `json:"model_id"`
-	CronExpression           string     `json:"cron_expression" binding:"required"`
-	Enabled                  *bool      `json:"enabled"`
-	MaxResults               int        `json:"max_results"`
-	AutoRecover              *bool      `json:"auto_recover"`
-	QualityPrompt            *string    `json:"quality_prompt"`
-	QualityExpected          *string    `json:"quality_expected"`
-	QualityPriority          *bool      `json:"quality_priority"`
-	QualityIsolationFailures *int       `json:"quality_isolation_failures"`
+	AccountID                int64   `json:"account_id"`
+	AccountIDs               []int64 `json:"account_ids"`
+	AccountPauseFailures     int     `json:"account_pause_failures"`
+	AccountAutoResume        bool    `json:"account_auto_resume"`
+	RunOnce                  bool    `json:"run_once"`
+	ModelID                  string  `json:"model_id"`
+	CronExpression           string  `json:"cron_expression" binding:"required"`
+	Enabled                  *bool   `json:"enabled"`
+	MaxResults               int     `json:"max_results"`
+	AutoRecover              *bool   `json:"auto_recover"`
+	QualityPrompt            *string `json:"quality_prompt"`
+	QualityExpected          *string `json:"quality_expected"`
+	QualityPriority          *bool   `json:"quality_priority"`
+	QualityIsolationFailures *int    `json:"quality_isolation_failures"`
 }
 
 type updateScheduledTestPlanRequest struct {
-	AccountPauseFailures     *int       `json:"account_pause_failures"`
-	AccountAutoResume        *bool      `json:"account_auto_resume"`
-	ModelID                  string     `json:"model_id"`
-	CronExpression           string     `json:"cron_expression"`
-	Enabled                  *bool      `json:"enabled"`
-	MaxResults               int        `json:"max_results"`
-	AutoRecover              *bool      `json:"auto_recover"`
-	QualityPrompt            *string    `json:"quality_prompt"`
-	QualityExpected          *string    `json:"quality_expected"`
-	QualityPriority          *bool      `json:"quality_priority"`
-	QualityIsolationFailures *int       `json:"quality_isolation_failures"`
+	AccountPauseFailures     *int    `json:"account_pause_failures"`
+	AccountAutoResume        *bool   `json:"account_auto_resume"`
+	ModelID                  string  `json:"model_id"`
+	CronExpression           string  `json:"cron_expression"`
+	Enabled                  *bool   `json:"enabled"`
+	MaxResults               int     `json:"max_results"`
+	AutoRecover              *bool   `json:"auto_recover"`
+	QualityPrompt            *string `json:"quality_prompt"`
+	QualityExpected          *string `json:"quality_expected"`
+	QualityPriority          *bool   `json:"quality_priority"`
+	QualityIsolationFailures *int    `json:"quality_isolation_failures"`
 }
 
 // ListByAccount GET /admin/accounts/:id/scheduled-test-plans
