@@ -3,14 +3,18 @@ package service
 import (
 	"context"
 	"fmt"
-	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 )
 
 func validateScheduledQuality(plan *ScheduledTestPlan) error {
+	if plan.AccountPauseFailures > 0 || plan.RunOnce {
+		plan.ModelID = strings.TrimSpace(plan.ModelID)
+	}
 	plan.QualityPrompt = strings.TrimSpace(plan.QualityPrompt)
 	plan.QualityExpected = strings.TrimSpace(plan.QualityExpected)
 	if (plan.QualityPrompt == "") != (plan.QualityExpected == "") ||
@@ -20,6 +24,17 @@ func validateScheduledQuality(plan *ScheduledTestPlan) error {
 	}
 	if plan.QualityIsolationFailures < 0 || plan.QualityIsolationFailures > 8 {
 		return fmt.Errorf("quality isolation requires 0 to 8 consecutive failed results")
+	}
+	if plan.AccountPauseFailures < 0 || plan.AccountPauseFailures > 8 ||
+		(plan.MaxResults > 0 && plan.MaxResults < plan.AccountPauseFailures) ||
+		(plan.RunOnce && plan.AccountPauseFailures > 1) {
+		return fmt.Errorf("account pause requires 0 to 8 consecutive failures and sufficient retained results; one-time tests allow at most one")
+	}
+	if plan.AccountAutoResume && (plan.AccountPauseFailures == 0 || plan.RunOnce) {
+		return fmt.Errorf("account auto-resume requires a recurring account-pause plan")
+	}
+	if (plan.AccountPauseFailures > 0 || plan.RunOnce) && strings.TrimSpace(plan.ModelID) == "" {
+		return fmt.Errorf("account health testing requires an explicit text model")
 	}
 	return nil
 }
@@ -150,6 +165,17 @@ func (s *ScheduledTestRunnerService) runQualityPlan(ctx context.Context, plan *S
 		logger.LegacyPrintf("service.scheduled_test_runner", "quality plan %d schedule: %v", plan.ID, err)
 		return
 	}
+	managed := plan.AccountPauseFailures > 0 || plan.RunOnce
+	if managed {
+		// Exhaustion of the shared scan budget is not an account failure.
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < 100*time.Second {
+			return
+		}
+		if plan.RunOnce {
+			// A crash can retry the one-time probe after its lease expires.
+			next = time.Now().Add(6 * time.Minute)
+		}
+	}
 	claimed, err := claims.ClaimQualityPlan(ctx, plan.ID, plan.QualityRevision, *plan.NextRunAt, next)
 	if err != nil {
 		logger.LegacyPrintf("service.scheduled_test_runner", "quality plan %d claim: %v", plan.ID, err)
@@ -158,10 +184,31 @@ func (s *ScheduledTestRunnerService) runQualityPlan(ctx context.Context, plan *S
 	if !claimed {
 		return
 	}
-	result, err := s.accountTestSvc.runTestBackgroundWithPrompt(ctx, plan.AccountID, plan.ModelID, plan.QualityPrompt)
-	if err != nil {
-		logger.LegacyPrintf("service.scheduled_test_runner", "quality plan %d probe failed: %v", plan.ID, err)
+	var result *ScheduledTestResult
+	if managed {
+		account, lookupErr := s.accountTestSvc.accountRepo.GetByID(ctx, plan.AccountID)
+		if lookupErr != nil {
+			logger.LegacyPrintf("service.scheduled_test_runner", "account health plan %d lookup: %v", plan.ID, lookupErr)
+			return
+		}
+		if !validScheduledAccountProbe(account, plan.ModelID) {
+			now := time.Now()
+			result = &ScheduledTestResult{Status: "skipped", ErrorMessage: "Configured account or text model is not eligible; scheduling was not changed", StartedAt: now, FinishedAt: now}
+		} else {
+			probeCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
+			result, err = s.accountTestSvc.runTestBackgroundWithPrompt(probeCtx, plan.AccountID, plan.ModelID, plan.QualityPrompt)
+			cancel()
+		}
+	} else {
+		result, err = s.accountTestSvc.runTestBackgroundWithPrompt(ctx, plan.AccountID, plan.ModelID, plan.QualityPrompt)
+	}
+	if err != nil || ctx.Err() != nil || result == nil {
+		logger.LegacyPrintf("service.scheduled_test_runner", "quality plan %d probe incomplete: %v", plan.ID, err)
 		return
+	}
+	if managed && result.Status == "success" && strings.TrimSpace(result.ResponseText) == "" {
+		result.Status = "failed"
+		result.ErrorMessage = "Test returned no text"
 	}
 	result.QualityRevision = plan.QualityRevision
 	result.QualityVerdict = scheduledQualityVerdict(plan.QualityExpected, result)
@@ -169,13 +216,39 @@ func (s *ScheduledTestRunnerService) runQualityPlan(ctx context.Context, plan *S
 		logger.LegacyPrintf("service.scheduled_test_runner", "quality plan %d persist result: %v", plan.ID, err)
 		return
 	}
-	if err = claims.FinishQualityPlan(ctx, plan.ID, plan.QualityRevision, next, result.FinishedAt); err != nil {
-		logger.LegacyPrintf("service.scheduled_test_runner", "quality plan %d finish: %v", plan.ID, err)
-	}
-	if plan.AutoRecover && result.QualityVerdict == "pass" {
-		current, err := s.planRepo.GetByID(ctx, plan.ID)
-		if err == nil && current != nil && current.Enabled && current.AutoRecover && current.QualityRevision == plan.QualityRevision {
+	passed := scheduledAccountTestPassed(plan, result)
+	if plan.AutoRecover && passed {
+		current, lookupErr := s.planRepo.GetByID(ctx, plan.ID)
+		if lookupErr == nil && current != nil && current.Enabled && current.AutoRecover && current.QualityRevision == plan.QualityRevision {
 			s.tryRecoverAccount(ctx, plan.AccountID, plan.ID)
 		}
 	}
+	if plan.AccountPauseFailures > 0 && result.Status != "skipped" {
+		policy, ok := s.accountTestSvc.accountRepo.(scheduledAccountPauseWriter)
+		if !ok {
+			logger.LegacyPrintf("service.scheduled_test_runner", "account health plan %d: pause writer unavailable", plan.ID)
+			return
+		}
+		if err = policy.ApplyScheduledAccountPause(ctx, plan.ID, plan.QualityRevision, next, passed); err != nil {
+			logger.LegacyPrintf("service.scheduled_test_runner", "account health plan %d pause policy: %v", plan.ID, err)
+			return
+		}
+	}
+	if err = claims.FinishQualityPlan(ctx, plan.ID, plan.QualityRevision, next, result.FinishedAt); err != nil {
+		logger.LegacyPrintf("service.scheduled_test_runner", "quality plan %d finish: %v", plan.ID, err)
+	}
+}
+
+type scheduledAccountPauseWriter interface {
+	ApplyScheduledAccountPause(context.Context, int64, int64, time.Time, bool) error
+}
+
+func validScheduledAccountProbe(account *Account, model string) bool {
+	return account != nil && account.IsOpenAI() && !account.IsBPSShadow() && !account.IsImageShadow() &&
+		account.IsModelSupported(model) && !isOpenAIImageModel(model) && !isOpenAIImageModel(account.GetMappedModel(model))
+}
+
+func scheduledAccountTestPassed(plan *ScheduledTestPlan, result *ScheduledTestResult) bool {
+	return result.Status == "success" && strings.TrimSpace(result.ResponseText) != "" &&
+		(plan.QualityExpected == "" || result.QualityVerdict == "pass")
 }

@@ -2570,6 +2570,9 @@ export interface TotpLogin2FARequest {
 // ==================== Scheduled Test Types ====================
 
 export interface ScheduledTestPlan {
+  account_pause_failures?: number
+  account_auto_resume?: boolean
+  run_once?: boolean
   quality_prompt?: string
   quality_expected?: string
   quality_priority?: boolean
@@ -2601,6 +2604,9 @@ export interface ScheduledTestResult {
 }
 
 export interface CreateScheduledTestPlanRequest {
+  account_pause_failures?: number
+  account_auto_resume?: boolean
+  run_once?: boolean
   quality_prompt?: string
   quality_expected?: string
   quality_priority?: boolean
@@ -2614,6 +2620,8 @@ export interface CreateScheduledTestPlanRequest {
 }
 
 export interface UpdateScheduledTestPlanRequest {
+  account_pause_failures?: number
+  account_auto_resume?: boolean
   quality_prompt?: string
   quality_expected?: string
   quality_priority?: boolean

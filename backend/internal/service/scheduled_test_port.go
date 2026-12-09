@@ -7,6 +7,9 @@ import (
 
 // ScheduledTestPlan represents a scheduled test plan domain model.
 type ScheduledTestPlan struct {
+	AccountPauseFailures     int        `json:"account_pause_failures,omitempty"`
+	AccountAutoResume        bool       `json:"account_auto_resume,omitempty"`
+	RunOnce                  bool       `json:"run_once,omitempty"`
 	QualityRevision          int64      `json:"-"`
 	QualityPrompt            string     `json:"quality_prompt,omitempty"`
 	QualityExpected          string     `json:"quality_expected,omitempty"`
@@ -27,17 +30,17 @@ type ScheduledTestPlan struct {
 
 // ScheduledTestResult represents a single test execution result.
 type ScheduledTestResult struct {
-	QualityRevision int64     `json:"-"`
-	QualityVerdict  string    `json:"quality_verdict,omitempty"`
-	ID              int64     `json:"id"`
-	PlanID          int64     `json:"plan_id"`
-	Status          string    `json:"status"`
-	ResponseText    string    `json:"response_text"`
-	ErrorMessage    string    `json:"error_message"`
-	LatencyMs       int64     `json:"latency_ms"`
-	StartedAt       time.Time `json:"started_at"`
-	FinishedAt      time.Time `json:"finished_at"`
-	CreatedAt       time.Time `json:"created_at"`
+	QualityRevision          int64      `json:"-"`
+	QualityVerdict           string     `json:"quality_verdict,omitempty"`
+	ID                       int64      `json:"id"`
+	PlanID                   int64      `json:"plan_id"`
+	Status                   string     `json:"status"`
+	ResponseText             string     `json:"response_text"`
+	ErrorMessage             string     `json:"error_message"`
+	LatencyMs                int64      `json:"latency_ms"`
+	StartedAt                time.Time  `json:"started_at"`
+	FinishedAt               time.Time  `json:"finished_at"`
+	CreatedAt                time.Time  `json:"created_at"`
 }
 
 // ScheduledTestPlanRepository defines the data access interface for test plans.

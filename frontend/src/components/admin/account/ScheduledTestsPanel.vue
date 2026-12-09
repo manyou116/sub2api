@@ -1,18 +1,20 @@
 <template>
   <BaseDialog
     :show="show"
-    :title="t('admin.scheduledTests.title')"
+    :title="batchMode ? qualityCopy.batch : t('admin.scheduledTests.title')"
     width="wide"
-    @close="emit('close')"
+    @close="!creating && emit('close')"
   >
     <div class="space-y-4">
       <!-- Add Plan Button -->
       <div class="flex items-center justify-between">
         <p class="text-sm text-gray-500 dark:text-gray-400">
-          {{ t('admin.scheduledTests.title') }}
+          {{ batchMode ? qualityCopy.selected + ': ' + (accountIds?.length ?? 0) : t('admin.scheduledTests.title') }}
         </p>
         <button
+          v-if="!batchMode || batchPending.length > 0"
           @click="showAddForm = !showAddForm"
+          :disabled="creating"
           class="btn btn-primary flex items-center gap-1.5 text-sm"
         >
           <Icon name="plus" size="sm" :stroke-width="2" />
@@ -20,6 +22,10 @@
         </button>
       </div>
 
+      <div v-if="batchMode && plans.length" class="flex items-center justify-between text-sm">
+        <span>{{ qualityCopy.created }}: {{ plans.length }} · {{ qualityCopy.pending }}: {{ batchPending.length }}</span>
+        <button type="button" class="btn btn-secondary btn-sm" :disabled="loading" @click="loadPlans">{{ qualityCopy.refresh }}</button>
+      </div>
       <!-- Add Plan Form -->
       <div
         v-if="showAddForm"
@@ -33,14 +39,20 @@
             <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">
               {{ t('admin.scheduledTests.model') }}
             </label>
+            <input v-if="batchMode" v-model.trim="newPlan.model_id" type="text" maxlength="100" placeholder="gpt-5.2" class="input" />
             <Select
+              v-else
               v-model="newPlan.model_id"
               :options="modelOptions"
               :placeholder="t('admin.scheduledTests.model')"
               :searchable="modelOptions.length > 5"
             />
           </div>
-          <div>
+          <label v-if="allowAccountPause" class="flex items-center gap-2 text-sm sm:col-span-2">
+            <Toggle v-model="newPlan.run_once" />
+            {{ qualityCopy.once }}
+          </label>
+          <div v-if="!newPlan.run_once">
             <label class="mb-1 flex items-center gap-1 text-xs font-medium text-gray-600 dark:text-gray-400">
               {{ t('admin.scheduledTests.cronExpression') }}
               <HelpTooltip>
@@ -90,7 +102,7 @@
               placeholder="100"
             />
           </div>
-          <div class="flex items-end">
+          <div v-if="!newPlan.run_once" class="flex items-end">
             <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
               <Toggle v-model="newPlan.enabled" />
               {{ t('admin.scheduledTests.enabled') }}
@@ -119,6 +131,15 @@
             {{ qualityCopy.isolation }}
             <input v-model.number="newPlan.quality_isolation_failures" class="input mt-1" type="number" min="0" max="8" />
           </label>
+          <label v-if="allowAccountPause" class="input-label">
+            {{ qualityCopy.pause }}
+            <input v-model.number="newPlan.account_pause_failures" class="input mt-1" type="number" min="0" :max="newPlan.run_once ? 1 : 8" />
+          </label>
+          <label v-if="allowAccountPause && !newPlan.run_once && newPlan.account_pause_failures > 0" class="flex items-center gap-2 text-sm">
+            <Toggle v-model="newPlan.account_auto_resume" />
+            {{ qualityCopy.resume }}
+          </label>
+          <p v-if="newPlan.account_pause_failures > 0" class="text-xs text-amber-700 dark:text-amber-400 sm:col-span-2">{{ qualityCopy.warning }}</p>
           <label class="flex items-center gap-2 text-sm sm:col-span-2">
             <Toggle v-model="newPlan.quality_priority" />
             {{ qualityCopy.priority }}
@@ -127,13 +148,14 @@
         <div class="mt-3 flex justify-end gap-2">
           <button
             @click="showAddForm = false; resetNewPlan()"
+            :disabled="creating"
             class="rounded-lg bg-gray-100 px-3 py-1.5 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-200 dark:bg-dark-600 dark:text-gray-300 dark:hover:bg-dark-500"
           >
             {{ t('common.cancel') }}
           </button>
           <button
             @click="handleCreate"
-            :disabled="!newPlan.model_id || !newPlan.cron_expression || creating"
+            :disabled="!newPlan.model_id || (!newPlan.run_once && !newPlan.cron_expression) || creating || (batchMode && batchPending.length === 0)"
             class="flex items-center gap-1.5 rounded-lg bg-primary-500 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-primary-600 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Icon v-if="creating" name="refresh" size="sm" class="animate-spin" :stroke-width="2" />
@@ -150,7 +172,7 @@
 
       <!-- Empty State -->
       <div
-        v-else-if="plans.length === 0"
+        v-else-if="plans.length === 0 && !batchMode"
         class="rounded-xl border border-dashed border-gray-300 py-10 text-center dark:border-dark-600"
       >
         <Icon name="calendar" size="lg" class="mx-auto mb-2 text-gray-400" :stroke-width="1.5" />
@@ -178,7 +200,7 @@
                   {{ plan.model_id }}
                 </div>
                 <div class="mt-0.5 font-mono text-xs text-gray-500 dark:text-gray-400">
-                  {{ plan.cron_expression }}
+                  {{ plan.run_once ? qualityCopy.onceShort : plan.cron_expression }}
                 </div>
               </div>
 
@@ -193,6 +215,8 @@
                 </span>
               </div>
 
+              <span v-if="batchMode" class="text-xs text-gray-500">#{{ plan.account_id }}</span>
+              <span v-if="plan.account_pause_failures" class="text-xs text-amber-700 dark:text-amber-400">{{ qualityCopy.pauseShort }}: {{ plan.account_pause_failures }}</span>
               <!-- Auto Recover Badge -->
               <span
                 v-if="plan.auto_recover"
@@ -259,7 +283,9 @@
                 <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">
                   {{ t('admin.scheduledTests.model') }}
                 </label>
+                <input v-if="batchMode" v-model.trim="editForm.model_id" type="text" maxlength="100" class="input" />
                 <Select
+                  v-else
                   v-model="editForm.model_id"
                   :options="modelOptions"
                   :placeholder="t('admin.scheduledTests.model')"
@@ -345,6 +371,14 @@
                 {{ qualityCopy.isolation }}
                 <input v-model.number="editForm.quality_isolation_failures" class="input mt-1" type="number" min="0" max="8" />
               </label>
+              <label v-if="allowAccountPause" class="input-label">
+                {{ qualityCopy.pause }}
+                <input v-model.number="editForm.account_pause_failures" class="input mt-1" type="number" min="0" :max="editForm.run_once ? 1 : 8" />
+              </label>
+              <label v-if="allowAccountPause && !editForm.run_once && editForm.account_pause_failures > 0" class="flex items-center gap-2 text-sm">
+                <Toggle v-model="editForm.account_auto_resume" />
+                {{ qualityCopy.resume }}
+              </label>
               <label class="flex items-center gap-2 text-sm sm:col-span-2">
                 <Toggle v-model="editForm.quality_priority" />
                 {{ qualityCopy.priority }}
@@ -416,7 +450,7 @@
                           ? t('admin.scheduledTests.success')
                           : result.status === 'running'
                             ? t('admin.scheduledTests.running')
-                            : t('admin.scheduledTests.failed')
+                            : result.status === 'skipped' ? qualityCopy.skipped : t('admin.scheduledTests.failed')
                       }}
                     </span>
 
@@ -516,15 +550,25 @@ const { t, locale } = useI18n()
 const qualityCopy = computed(() => locale?.value?.startsWith('zh') ? {
   question: '质量检测问题', answer: '期望答案', priority: '质量结果参与 OpenAI 优先调度',
   pass: '判题通过', fail: '答案不符', isolation: '连续错答后隔离该模型（0 关闭）',
+  batch: '批量 GPT 测试', selected: '选中账号', created: '已创建', pending: '未创建', refresh: '刷新状态',
+  once: '仅测试一次（下个调度周期开始）', onceShort: '一次性测试', pause: '连续测试失败后暂停整个账号（0 关闭）', pauseShort: '账号暂停阈值',
+  resume: '通过后仅恢复本计划自动暂停的账号', warning: '请求失败、空回答或答案不符均算失败；手动关闭的账号不会自动开启。', skipped: '已跳过',
+  limit: '每批最多1000个账号',
 } : {
   question: 'Quality probe question', answer: 'Expected answer', priority: 'Use quality results in OpenAI scheduling',
   pass: 'Answer matched', fail: 'Answer did not match', isolation: 'Consecutive wrong answers before model isolation (0 disables)',
+  batch: 'Batch GPT test', selected: 'Selected accounts', created: 'Created', pending: 'Not created', refresh: 'Refresh status',
+  once: 'Test once (starts on next scheduler tick)', onceShort: 'One-time test', pause: 'Pause entire account after consecutive failures (0 disables)', pauseShort: 'Account pause threshold',
+  resume: 'Resume only accounts paused by this plan after a pass', warning: 'Request failures, empty answers and mismatches count as failures. Manually disabled accounts are never automatically enabled.', skipped: 'Skipped',
+  limit: 'At most 1000 accounts per batch',
 })
 const appStore = useAppStore()
 
 const props = defineProps<{
   show: boolean
   accountId: number | null
+  accountIds?: number[]
+  allowAccountPause?: boolean
   modelOptions: SelectOption[]
 }>()
 
@@ -533,6 +577,8 @@ const emit = defineEmits<{
 }>()
 
 // State
+const batchMode = computed(() => Boolean(props.accountIds?.length))
+const batchPending = ref<number[]>([])
 const loading = ref(false)
 const creating = ref(false)
 const loadingResults = ref(false)
@@ -558,6 +604,9 @@ const editForm = reactive({
   max_results: '100' as string,
   enabled: true,
   auto_recover: false,
+  run_once: false,
+  account_pause_failures: 0,
+  account_auto_resume: false,
   quality_prompt: "",
   quality_expected: "",
   quality_priority: false,
@@ -570,6 +619,9 @@ const newPlan = reactive({
   max_results: '100' as string,
   enabled: true,
   auto_recover: false,
+  run_once: false,
+  account_pause_failures: 0,
+  account_auto_resume: false,
   quality_prompt: "",
   quality_expected: "",
   quality_priority: false,
@@ -582,6 +634,10 @@ const resetNewPlan = () => {
   newPlan.max_results = '100'
   newPlan.enabled = true
   newPlan.auto_recover = false
+  newPlan.run_once = batchMode.value
+  newPlan.account_pause_failures = batchMode.value ? 1 : 0
+  newPlan.account_auto_resume = false
+  if (batchMode.value) newPlan.cron_expression = '*/30 * * * *'
   newPlan.quality_prompt = ""
   newPlan.quality_expected = ""
   newPlan.quality_priority = false
@@ -592,9 +648,17 @@ const resetNewPlan = () => {
 watch(
   () => props.show,
   async (visible) => {
-    if (visible && props.accountId) {
+    if (visible && batchMode.value) {
+      batchPending.value = [...new Set(props.accountIds ?? [])]
+      plans.value = []
+      resetNewPlan()
+      showAddForm.value = true
+    } else if (visible && props.accountId) {
+      resetNewPlan()
       await loadPlans()
     } else {
+      batchPending.value = []
+      editingPlanId.value = null
       plans.value = []
       results.value = []
       expandedPlanId.value = null
@@ -606,10 +670,21 @@ watch(
 )
 
 const loadPlans = async () => {
-  if (!props.accountId) return
+  if (!props.accountId && !batchMode.value) return
   loading.value = true
   try {
-    plans.value = await adminAPI.scheduledTests.listByAccount(props.accountId)
+    if (batchMode.value) {
+      const current = new Map(plans.value.map(plan => [plan.id, plan]))
+      const ids = [...new Set(plans.value.map(plan => plan.account_id))]
+      for (let i = 0; i < ids.length; i += 10) {
+        const lists = await Promise.all(ids.slice(i, i + 10).map(id => adminAPI.scheduledTests.listByAccount(id)))
+        for (const plan of lists.flat()) if (current.has(plan.id)) current.set(plan.id, plan)
+      }
+      plans.value = [...current.values()]
+      expandedPlanId.value = null
+    } else if (props.accountId) {
+      plans.value = await adminAPI.scheduledTests.listByAccount(props.accountId)
+    }
   } catch (error: any) {
     appStore.showError(error?.message || 'Failed to load plans')
   } finally {
@@ -618,26 +693,45 @@ const loadPlans = async () => {
 }
 
 const handleCreate = async () => {
-  if (!props.accountId || !newPlan.model_id || !newPlan.cron_expression) return
+  if (creating.value) return
+  if ((!props.accountId && !batchMode.value) || !newPlan.model_id || (!newPlan.run_once && !newPlan.cron_expression)) return
+  if (batchMode.value && batchPending.value.length > 1000) {
+    appStore.showError(qualityCopy.value.limit)
+    return
+  }
+  if (newPlan.account_pause_failures > 0 && !confirm(qualityCopy.value.warning)) return
   creating.value = true
   try {
     const maxResults = Number(newPlan.max_results) || 100
-    await adminAPI.scheduledTests.create({
-      account_id: props.accountId,
+    const request = {
       model_id: newPlan.model_id,
-      cron_expression: newPlan.cron_expression,
-      enabled: newPlan.enabled,
+      cron_expression: newPlan.run_once ? '* * * * *' : newPlan.cron_expression,
+      run_once: newPlan.run_once,
+      account_pause_failures: Number(newPlan.account_pause_failures) || 0,
+      account_auto_resume: !newPlan.run_once && newPlan.account_pause_failures > 0 && newPlan.account_auto_resume,
+      enabled: newPlan.run_once || newPlan.enabled,
       max_results: maxResults,
       auto_recover: newPlan.auto_recover,
       quality_prompt: newPlan.quality_prompt,
       quality_expected: newPlan.quality_expected,
       quality_priority: newPlan.quality_priority,
       quality_isolation_failures: Number(newPlan.quality_isolation_failures) || 0
-    })
+    }
+    if (batchMode.value) {
+      const response = await adminAPI.scheduledTests.createBatch({ ...request, account_ids: [...batchPending.value] })
+      plans.value = [...plans.value, ...response.plans]
+      batchPending.value = response.failed_ids
+      if (response.failed_ids.length) {
+        appStore.showError(response.errors.slice(0, 5).map(error => '#' + error.account_id + ': ' + error.error).join('; '))
+        return
+      }
+    } else if (props.accountId) {
+      await adminAPI.scheduledTests.create({ ...request, account_id: props.accountId })
+      await loadPlans()
+    }
     appStore.showSuccess(t('admin.scheduledTests.createSuccess'))
     showAddForm.value = false
     resetNewPlan()
-    await loadPlans()
   } catch (error: any) {
     appStore.showError(error?.message || 'Failed to create plan')
   } finally {
@@ -665,6 +759,9 @@ const startEdit = (plan: ScheduledTestPlan) => {
   editForm.max_results = String(plan.max_results)
   editForm.enabled = plan.enabled
   editForm.auto_recover = plan.auto_recover
+  editForm.run_once = plan.run_once === true
+  editForm.account_pause_failures = plan.account_pause_failures ?? 0
+  editForm.account_auto_resume = plan.account_auto_resume ?? false
   editForm.quality_prompt = plan.quality_prompt ?? ""
   editForm.quality_expected = plan.quality_expected ?? ""
   editForm.quality_priority = plan.quality_priority === true
@@ -677,6 +774,7 @@ const cancelEdit = () => {
 
 const handleEdit = async () => {
   if (!editingPlanId.value || !editForm.model_id || !editForm.cron_expression) return
+  if (editForm.account_pause_failures > 0 && !confirm(qualityCopy.value.warning)) return
   updating.value = true
   try {
     const updated = await adminAPI.scheduledTests.update(editingPlanId.value, {
@@ -685,6 +783,8 @@ const handleEdit = async () => {
       max_results: Number(editForm.max_results) || 100,
       enabled: editForm.enabled,
       auto_recover: editForm.auto_recover,
+      account_pause_failures: Number(editForm.account_pause_failures) || 0,
+      account_auto_resume: !editForm.run_once && editForm.account_pause_failures > 0 && editForm.account_auto_resume,
       quality_prompt: editForm.quality_prompt,
       quality_expected: editForm.quality_expected,
       quality_priority: editForm.quality_priority,

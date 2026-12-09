@@ -23,6 +23,7 @@ type ScheduledTestRunnerService struct {
 	cron      *cron.Cron
 	startOnce sync.Once
 	stopOnce  sync.Once
+	scanMu    sync.Mutex
 }
 
 // NewScheduledTestRunnerService creates a new runner.
@@ -87,6 +88,10 @@ func (s *ScheduledTestRunnerService) Stop() {
 func (s *ScheduledTestRunnerService) runScheduled() {
 	// Delay 10s so execution lands at ~:10 of each minute instead of :00.
 	time.Sleep(10 * time.Second)
+	if !s.scanMu.TryLock() {
+		return
+	}
+	defer s.scanMu.Unlock()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -107,7 +112,14 @@ func (s *ScheduledTestRunnerService) runScheduled() {
 	var wg sync.WaitGroup
 
 	for _, plan := range plans {
+		if ctx.Err() != nil {
+			break
+		}
 		sem <- struct{}{}
+		if ctx.Err() != nil {
+			<-sem
+			break
+		}
 		wg.Add(1)
 		go func(p *ScheduledTestPlan) {
 			defer wg.Done()
@@ -120,7 +132,7 @@ func (s *ScheduledTestRunnerService) runScheduled() {
 }
 
 func (s *ScheduledTestRunnerService) runOnePlan(ctx context.Context, plan *ScheduledTestPlan) {
-	if plan.QualityPrompt != "" {
+	if plan.QualityPrompt != "" || plan.AccountPauseFailures > 0 || plan.RunOnce {
 		s.runQualityPlan(ctx, plan)
 		return
 	}

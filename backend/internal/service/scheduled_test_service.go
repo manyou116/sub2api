@@ -36,12 +36,18 @@ func (s *ScheduledTestService) CreatePlan(ctx context.Context, plan *ScheduledTe
 	if err != nil {
 		return nil, fmt.Errorf("invalid cron expression: %w", err)
 	}
+	if plan.RunOnce {
+		nextRun = time.Now()
+	}
 	plan.NextRunAt = &nextRun
 
 	if plan.MaxResults <= 0 {
 		plan.MaxResults = 50
 	}
 
+	if err := s.validateAccountTestPlan(ctx, plan); err != nil {
+		return nil, err
+	}
 	return s.planRepo.Create(ctx, plan)
 }
 
@@ -64,8 +70,13 @@ func (s *ScheduledTestService) UpdatePlan(ctx context.Context, plan *ScheduledTe
 	if err != nil {
 		return nil, fmt.Errorf("invalid cron expression: %w", err)
 	}
+	if plan.RunOnce {
+		nextRun = time.Now()
+	}
 	plan.NextRunAt = &nextRun
-
+	if err := s.validateAccountTestPlan(ctx, plan); err != nil {
+		return nil, err
+	}
 	return s.planRepo.Update(ctx, plan)
 }
 
@@ -97,4 +108,29 @@ func computeNextRun(cronExpr string, from time.Time) (time.Time, error) {
 		return time.Time{}, err
 	}
 	return sched.Next(from), nil
+}
+
+// ValidateOpenAIAccount restricts bulk GPT tests to eligible text accounts.
+func (s *ScheduledTestService) ValidateOpenAIAccount(ctx context.Context, accountID int64) error {
+	reader, ok := s.planRepo.(interface {
+		IsOpenAIScheduledTestAccount(context.Context, int64) (bool, error)
+	})
+	if !ok {
+		return fmt.Errorf("OpenAI account validation unavailable")
+	}
+	eligible, err := reader.IsOpenAIScheduledTestAccount(ctx, accountID)
+	if err != nil {
+		return err
+	}
+	if !eligible {
+		return fmt.Errorf("account %d is not an eligible OpenAI text account", accountID)
+	}
+	return nil
+}
+
+func (s *ScheduledTestService) validateAccountTestPlan(ctx context.Context, plan *ScheduledTestPlan) error {
+	if plan.AccountPauseFailures == 0 && !plan.RunOnce {
+		return nil
+	}
+	return s.ValidateOpenAIAccount(ctx, plan.AccountID)
 }

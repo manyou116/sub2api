@@ -20,28 +20,34 @@ func NewScheduledTestHandler(scheduledTestSvc *service.ScheduledTestService) *Sc
 }
 
 type createScheduledTestPlanRequest struct {
-	AccountID                int64   `json:"account_id" binding:"required"`
-	ModelID                  string  `json:"model_id"`
-	CronExpression           string  `json:"cron_expression" binding:"required"`
-	Enabled                  *bool   `json:"enabled"`
-	MaxResults               int     `json:"max_results"`
-	AutoRecover              *bool   `json:"auto_recover"`
-	QualityPrompt            *string `json:"quality_prompt"`
-	QualityExpected          *string `json:"quality_expected"`
-	QualityPriority          *bool   `json:"quality_priority"`
-	QualityIsolationFailures *int    `json:"quality_isolation_failures"`
+	AccountID                int64      `json:"account_id"`
+	AccountIDs               []int64    `json:"account_ids"`
+	AccountPauseFailures     int        `json:"account_pause_failures"`
+	AccountAutoResume        bool       `json:"account_auto_resume"`
+	RunOnce                  bool       `json:"run_once"`
+	ModelID                  string     `json:"model_id"`
+	CronExpression           string     `json:"cron_expression" binding:"required"`
+	Enabled                  *bool      `json:"enabled"`
+	MaxResults               int        `json:"max_results"`
+	AutoRecover              *bool      `json:"auto_recover"`
+	QualityPrompt            *string    `json:"quality_prompt"`
+	QualityExpected          *string    `json:"quality_expected"`
+	QualityPriority          *bool      `json:"quality_priority"`
+	QualityIsolationFailures *int       `json:"quality_isolation_failures"`
 }
 
 type updateScheduledTestPlanRequest struct {
-	ModelID                  string  `json:"model_id"`
-	CronExpression           string  `json:"cron_expression"`
-	Enabled                  *bool   `json:"enabled"`
-	MaxResults               int     `json:"max_results"`
-	AutoRecover              *bool   `json:"auto_recover"`
-	QualityPrompt            *string `json:"quality_prompt"`
-	QualityExpected          *string `json:"quality_expected"`
-	QualityPriority          *bool   `json:"quality_priority"`
-	QualityIsolationFailures *int    `json:"quality_isolation_failures"`
+	AccountPauseFailures     *int       `json:"account_pause_failures"`
+	AccountAutoResume        *bool      `json:"account_auto_resume"`
+	ModelID                  string     `json:"model_id"`
+	CronExpression           string     `json:"cron_expression"`
+	Enabled                  *bool      `json:"enabled"`
+	MaxResults               int        `json:"max_results"`
+	AutoRecover              *bool      `json:"auto_recover"`
+	QualityPrompt            *string    `json:"quality_prompt"`
+	QualityExpected          *string    `json:"quality_expected"`
+	QualityPriority          *bool      `json:"quality_priority"`
+	QualityIsolationFailures *int       `json:"quality_isolation_failures"`
 }
 
 // ListByAccount GET /admin/accounts/:id/scheduled-test-plans
@@ -69,11 +75,14 @@ func (h *ScheduledTestHandler) Create(c *gin.Context) {
 	}
 
 	plan := &service.ScheduledTestPlan{
-		AccountID:      req.AccountID,
-		ModelID:        req.ModelID,
-		CronExpression: req.CronExpression,
-		Enabled:        true,
-		MaxResults:     req.MaxResults,
+		AccountID:            req.AccountID,
+		AccountPauseFailures: req.AccountPauseFailures,
+		AccountAutoResume:    req.AccountAutoResume,
+		RunOnce:              req.RunOnce,
+		ModelID:              req.ModelID,
+		CronExpression:       req.CronExpression,
+		Enabled:              true,
+		MaxResults:           req.MaxResults,
 	}
 	if req.Enabled != nil {
 		plan.Enabled = *req.Enabled
@@ -83,6 +92,14 @@ func (h *ScheduledTestHandler) Create(c *gin.Context) {
 	}
 
 	applyScheduledQuality(plan, req.QualityPrompt, req.QualityExpected, req.QualityPriority, req.QualityIsolationFailures)
+	if len(req.AccountIDs) > 0 {
+		h.createBatch(c, req, plan)
+		return
+	}
+	if req.AccountID <= 0 {
+		response.BadRequest(c, "account_id is required")
+		return
+	}
 	created, err := h.scheduledTestSvc.CreatePlan(c.Request.Context(), plan)
 	if err != nil {
 		response.BadRequest(c, err.Error())
@@ -127,6 +144,12 @@ func (h *ScheduledTestHandler) Update(c *gin.Context) {
 		existing.AutoRecover = *req.AutoRecover
 	}
 
+	if req.AccountPauseFailures != nil {
+		existing.AccountPauseFailures = *req.AccountPauseFailures
+	}
+	if req.AccountAutoResume != nil {
+		existing.AccountAutoResume = *req.AccountAutoResume
+	}
 	applyScheduledQuality(existing, req.QualityPrompt, req.QualityExpected, req.QualityPriority, req.QualityIsolationFailures)
 	updated, err := h.scheduledTestSvc.UpdatePlan(c.Request.Context(), existing)
 	if err != nil {
@@ -185,4 +208,44 @@ func applyScheduledQuality(plan *service.ScheduledTestPlan, prompt, expected *st
 	if isolationFailures != nil {
 		plan.QualityIsolationFailures = *isolationFailures
 	}
+}
+
+// createBatch persists one independent plan per distinct selected OpenAI account.
+func (h *ScheduledTestHandler) createBatch(c *gin.Context, req createScheduledTestPlanRequest, template *service.ScheduledTestPlan) {
+	if req.AccountID != 0 || len(req.AccountIDs) > 1000 || req.ModelID == "" {
+		response.BadRequest(c, "provide 1 to 1000 account_ids, an explicit model, and no account_id")
+		return
+	}
+	seen := make(map[int64]bool, len(req.AccountIDs))
+	for _, id := range req.AccountIDs {
+		if id <= 0 {
+			response.BadRequest(c, "invalid account id")
+			return
+		}
+		seen[id] = false
+	}
+	created := make([]*service.ScheduledTestPlan, 0, len(seen))
+	failed := make([]int64, 0)
+	failures := make([]gin.H, 0)
+	ctx := c.Request.Context()
+	for _, id := range req.AccountIDs {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		plan := *template
+		plan.AccountID = id
+		err := h.scheduledTestSvc.ValidateOpenAIAccount(ctx, id)
+		if err == nil {
+			var saved *service.ScheduledTestPlan
+			saved, err = h.scheduledTestSvc.CreatePlan(ctx, &plan)
+			if err == nil {
+				created = append(created, saved)
+				continue
+			}
+		}
+		failed = append(failed, id)
+		failures = append(failures, gin.H{"account_id": id, "error": err.Error()})
+	}
+	c.JSON(http.StatusOK, gin.H{"created": len(created), "plans": created, "failed_ids": failed, "errors": failures})
 }

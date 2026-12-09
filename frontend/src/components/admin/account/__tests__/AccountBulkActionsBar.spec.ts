@@ -58,6 +58,16 @@ describe('AccountBulkActionsBar', () => {
     wrapper.unmount()
   })
 
+  it('exposes batch testing only after selecting accounts', async () => {
+    const wrapper = mount(AccountBulkActionsBar, { props: { selectedIds: [], totalResults: 45, selectingAll: false, allResultsSelected: false } })
+    expect(wrapper.text()).not.toContain('Batch test')
+    await wrapper.setProps({ selectedIds: [1, 2] })
+    const button = wrapper.findAll('button').find(item => item.text() === 'Batch test')!
+    await button.trigger('click')
+    expect(wrapper.emitted('batch-test')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
   it('exposes account-level quota reconciliation controls for selected accounts', async () => {
     const wrapper = mount(AccountBulkActionsBar, {
       props: {

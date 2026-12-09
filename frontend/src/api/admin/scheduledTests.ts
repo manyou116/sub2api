@@ -36,6 +36,18 @@ export async function create(req: CreateScheduledTestPlanRequest): Promise<Sched
   return data
 }
 
+export interface BatchScheduledTestResponse {
+  created: number
+  plans: ScheduledTestPlan[]
+  failed_ids: number[]
+  errors: { account_id: number; error: string }[]
+}
+
+export async function createBatch(req: Omit<CreateScheduledTestPlanRequest, 'account_id'> & { account_ids: number[] }): Promise<BatchScheduledTestResponse> {
+  const { data } = await apiClient.post<BatchScheduledTestResponse>('/admin/scheduled-test-plans', req, { timeout: 120000 })
+  return data
+}
+
 /**
  * Update an existing scheduled test plan
  * @param id - Plan ID
@@ -77,6 +89,7 @@ export async function listResults(planId: number, limit?: number): Promise<Sched
 export const scheduledTestsAPI = {
   listByAccount,
   create,
+  createBatch,
   update,
   delete: deletePlan,
   listResults

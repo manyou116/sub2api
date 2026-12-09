@@ -48,6 +48,7 @@
         <button type="button" @click="$emit('reset-status')" class="btn btn-secondary btn-sm">{{ t('admin.accounts.bulkActions.resetStatus') }}</button>
         <button type="button" @click="$emit('refresh-token')" class="btn btn-secondary btn-sm">{{ t('admin.accounts.bulkActions.refreshToken') }}</button>
         <button type="button" @click="$emit('probe-upstream-billing')" class="btn btn-secondary btn-sm">{{ t('admin.accounts.bulkActions.probeUpstreamBilling') }}</button>
+        <button type="button" @click="$emit('batch-test')" class="btn btn-secondary btn-sm">{{ locale?.startsWith('zh') ? '批量测试' : 'Batch test' }}</button>
         <button type="button" @click="$emit('toggle-schedulable', true)" class="btn btn-success btn-sm">{{ t('admin.accounts.bulkActions.enableScheduling') }}</button>
         <button type="button" @click="$emit('toggle-schedulable', false)" class="btn btn-warning btn-sm">{{ t('admin.accounts.bulkActions.disableScheduling') }}</button>
         <button type="button" :disabled="rateLimitReconcileBusy" :title="t('admin.accounts.rateLimitReconcile.help')" @click="$emit('toggle-rate-limit-reconcile', true)" class="btn btn-success btn-sm">{{ t('admin.accounts.bulkActions.enableRateLimitReconcile') }}</button>
@@ -85,8 +86,9 @@ defineEmits([
   'reset-status',
   'refresh-token',
   'probe-upstream-billing',
+  'batch-test',
   'create-web-image-shadows'
 ])
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 </script>

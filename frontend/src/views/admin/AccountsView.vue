@@ -184,6 +184,7 @@
           @reset-status="handleBulkResetStatus"
           @refresh-token="handleBulkRefreshToken"
           @probe-upstream-billing="handleBulkProbeUpstreamBilling"
+          @batch-test="handleBatchSchedule"
           @edit-selected="openBulkEditSelected"
           @create-web-image-shadows="creatingWebImageShadow = null; showBatchWebImageShadows = true"
           @edit-filtered="openBulkEditFiltered"
@@ -488,7 +489,7 @@
     <ReAuthAccountModal :show="showReAuth" :account="reAuthAcc" @close="closeReAuthModal" @reauthorized="handleAccountUpdated" />
     <AccountTestModal :show="showTest" :account="testingAcc" @close="closeTestModal" />
     <AccountStatsModal :show="showStats" :account="statsAcc" @close="closeStatsModal" />
-    <ScheduledTestsPanel :show="showSchedulePanel" :account-id="scheduleAcc?.id ?? null" :model-options="scheduleModelOptions" @close="closeSchedulePanel" />
+    <ScheduledTestsPanel :show="showSchedulePanel" :account-id="scheduleAcc?.id ?? null" :account-ids="scheduleBatchIDs" :allow-account-pause="scheduleAcc?.platform === 'openai' || scheduleBatchIDs.length > 0" :model-options="scheduleModelOptions" @close="closeSchedulePanel" />
     <AccountActionMenu :show="menu.show" :account="menu.acc" :anchor-rect="menu.anchorRect" @close="menu.show = false" @test="handleTest" @stats="handleViewStats" @schedule="handleSchedule" @duplicate="handleDuplicateAccount" @reauth="handleReAuth" @refresh-token="handleRefresh" @recover-state="handleRecoverState" @reset-quota="handleResetQuota" @set-privacy="handleSetPrivacy" @create-spark-shadow="handleCreateSparkShadow" @create-web-image-shadow="handleCreateWebImageShadow" @bps="bpsTarget = $event" />
     <BPSShadowDialog v-if="bpsTarget" :target="bpsTarget" @close="bpsTarget = null" @changed="reload" />
     <SyncFromCrsModal :show="showSync" @close="showSync = false" @synced="reload" />
@@ -655,6 +656,7 @@ const testingAcc = ref<Account | null>(null)
 const statsAcc = ref<Account | null>(null)
 const showSchedulePanel = ref(false)
 const scheduleAcc = ref<Account | null>(null)
+const scheduleBatchIDs = ref<number[]>([])
 const scheduleModelOptions = ref<SelectOption[]>([])
 const togglingSchedulable = ref<number | null>(null)
 const menu = reactive<{show:boolean, acc:Account|null, anchorRect:DOMRect|null}>({ show: false, acc: null, anchorRect: null })
@@ -2433,6 +2435,7 @@ const handleViewStats = async (a: AccountListItem) => {
   showStats.value = true
 }
 const handleSchedule = async (a: Account) => {
+  scheduleBatchIDs.value = []
   scheduleAcc.value = a
   scheduleModelOptions.value = []
   showSchedulePanel.value = true
@@ -2443,7 +2446,13 @@ const handleSchedule = async (a: Account) => {
     scheduleModelOptions.value = []
   }
 }
-const closeSchedulePanel = () => { showSchedulePanel.value = false; scheduleAcc.value = null; scheduleModelOptions.value = [] }
+const handleBatchSchedule = () => {
+  scheduleAcc.value = null
+  scheduleBatchIDs.value = [...selIds.value]
+  scheduleModelOptions.value = []
+  showSchedulePanel.value = true
+}
+const closeSchedulePanel = () => { showSchedulePanel.value = false; scheduleAcc.value = null; scheduleBatchIDs.value = []; scheduleModelOptions.value = [] }
 const handleReAuth = (a: Account) => { reAuthAcc.value = a; showReAuth.value = true }
 const duplicatingAccountIDs = new Set<number>()
 const handleDuplicateAccount = async (a: Account) => {
